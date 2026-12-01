@@ -1,0 +1,118 @@
+{
+  "domains_dir": "domains",
+  "personal": "personal_KB_Demo",
+  "iad": "knowledge_base_iad",
+  "steps": [
+    {
+      "tool": "domains",
+      "contains": [
+        "personal_KB_Demo",
+        "knowledge_base_iad",
+        "knowledge_base_demo",
+        "источник lbz",
+        "источник iad"
+      ]
+    },
+    {
+      "tool": "search_my_kb",
+      "args": {
+        "query": "большая языковая модель"
+      },
+      "hit": {
+        "domain": "personal_KB_Demo",
+        "path": "Заметки/Словарь терминов.md"
+      }
+    },
+    {
+      "tool": "search_domain",
+      "args": {
+        "domain": "IAD",
+        "query": "холодильников разморозка"
+      },
+      "hit": {
+        "domain": "knowledge_base_iad",
+        "week": "2026-W45",
+        "decision": "отсеяно"
+      }
+    },
+    {
+      "tool": "search_domain",
+      "args": {
+        "domain": "knowledge_base_demo",
+        "query": "проверка ответа модели"
+      },
+      "hit": {
+        "domain": "knowledge_base_demo",
+        "path": "Основы/Проверка ответа модели.md"
+      }
+    },
+    {
+      "tool": "search_all",
+      "args": {
+        "query": "большая языковая модель"
+      },
+      "hit": {
+        "domain": "personal_KB_Demo",
+        "path": "Заметки/Словарь терминов.md"
+      },
+      "contains": [
+        "fragments",
+        "instruction",
+        "\"blocks\""
+      ],
+      "absent": [
+        "present_files",
+        "\"total\""
+      ]
+    },
+    {
+      "tool": "recent",
+      "args": {
+        "weeks": 1
+      },
+      "contains": [
+        "2026-W46",
+        "Модель для поиска уязвимостей"
+      ]
+    },
+    {
+      "tool": "read_card",
+      "args": {
+        "domain": "knowledge_base_iad",
+        "path": "Безопасность/2026-W45-14010_fridges.md"
+      },
+      "contains": [
+        "Применимость для проекта"
+      ],
+      "absent": [
+        "Текст ссылки."
+      ]
+    },
+    {
+      "tool": "save_card",
+      "args": {
+        "category": "Заметки",
+        "title": "Проверка установки",
+        "text": "Запись самопроверки."
+      },
+      "contains": [
+        "Создана КЗ"
+      ]
+    },
+    {
+      "tool": "changes",
+      "contains": [
+        "Проверка установки"
+      ]
+    },
+    {
+      "tool": "edit_card",
+      "args": {
+        "path": "../knowledge_base_iad/Безопасность/2026-W45-14010_fridges.md",
+        "old_text": "Хакеры",
+        "new_text": "X"
+      },
+      "error": true
+    }
+  ]
+}

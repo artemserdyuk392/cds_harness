@@ -1,0 +1,28 @@
+# Профиль lbz: веб-интерфейс для просмотра ЛБЗ (дерево доменов в панели файлов, просмотр КЗ).
+# Рабочая папка сессии (cwd) – папка доменов; dsh запускают из папки доменов. Запись в неё агенту закрыта:
+#  - песочница read-only для bash, write и edit;
+#  - политика согласований never: повышение прав (sandbox_permissions) отклоняется без вопроса;
+#  - в селекторе прав остаётся единственный пресет read-only, переключиться в workspace-write из интерфейса нельзя;
+#  - пишет только MCP-модуль lbz (он сам запущен вне песочницы и пишет только в личный домен).
+# Сессии и реестр рабочих папок лежат отдельно от профиля web: $DSH_HOME/profiles/lbz/state.
+# Модели, MCP lbz и скиллы подхватываются из $DSH_HOME/cordis.patch.yml и $DSH_HOME/skills, как в web.
+- id: sandbox-policy
+  config:
+    mode: read-only
+    workspaceRoot: !!js process.cwd()
+- id: approval
+  config:
+    policy: never
+- id: permission
+  config:
+    presets:
+      read-only:
+        sandbox: read-only
+        approval: never
+    defaultPreset: read-only
+- id: session-persistence-jsonl
+  config:
+    root: !!js dshHomePath("profiles/lbz/state/sessions")
+- id: storage-json
+  config:
+    root: !!js dshHomePath("profiles/lbz/state/storages")

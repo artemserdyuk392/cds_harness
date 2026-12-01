@@ -1,0 +1,5 @@
+# Бандл: одна запись. Пути к lbz.py и файлу выбора задаёт профиль: запись с тем же id в его cordis.patch.yml
+# (config: python, lbz, scopeFile), потому что патч заменяет config целиком.
+- insert:
+    - id: lbz-sources
+      name: dsh-lbz-sources
