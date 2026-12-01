@@ -1,0 +1,304 @@
+{
+ "version": "1.2.0",
+ "tools": [
+  {
+   "name": "domains",
+   "description": "Локальные домены: имя, наименование, описание, личный или только чтение, число КЗ.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "required": [],
+    "additionalProperties": false
+   },
+   "annotations": {
+    "readOnlyHint": true
+   }
+  },
+  {
+   "name": "search",
+   "description": "Поиск КЗ (BM25 по названию, категории и содержанию). Возвращает confident, термы, searched (где искали), disabled_by_user (что выключено) и список: n, domain, path, title, category, snippet; у КЗ IAD ещё week, post_date, decision.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "query": {
+      "type": "string",
+      "description": "Вопрос или слова для поиска"
+     },
+     "synonyms": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "3–5 синонимов и переформулировок"
+     },
+     "sources": {
+      "type": "array",
+      "items": {
+       "type": "string",
+       "enum": [
+        "lbz",
+        "iad",
+        "domains"
+       ]
+      },
+      "description": "Где искать: lbz, iad, domains. По умолчанию все разрешённые человеком; выключенный не ищется"
+     },
+     "since": {
+      "type": "string",
+      "description": "Только IAD: с недели этой даты (ГГГГ-ММ-ДД)"
+     },
+     "weeks": {
+      "type": "integer",
+      "description": "Только IAD: последние N недель от самой свежей в базе"
+     },
+     "domain": {
+      "type": "string",
+      "description": "Имя домена или all (по умолчанию)"
+     },
+     "category": {
+      "type": "string",
+      "description": "Ограничить категорией (с вложенными)"
+     },
+     "all_words": {
+      "type": "boolean",
+      "description": "true: все слова в одной КЗ; false: любое слово, ранжирование BM25"
+     },
+     "limit": {
+      "type": "integer",
+      "description": "Сколько КЗ вернуть, 1–20 (по умолчанию 8)"
+     }
+    },
+    "required": [
+     "query"
+    ],
+    "additionalProperties": false
+   },
+   "annotations": {
+    "readOnlyHint": true
+   }
+  },
+  {
+   "name": "read_card",
+   "description": "Текст КЗ по домену и пути из search или tree. КЗ IAD: без раздела «Содержимое ссылок»; full=true добавляет его, читать по частям через max_chars и offset.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "domain": {
+      "type": "string"
+     },
+     "path": {
+      "type": "string",
+      "description": "Путь вида «категория/название.md»"
+     },
+     "full": {
+      "type": "boolean",
+      "description": "IAD: включить «Содержимое ссылок»"
+     },
+     "max_chars": {
+      "type": "integer",
+      "description": "Сколько символов вернуть (до 50000)"
+     },
+     "offset": {
+      "type": "integer",
+      "description": "С какого символа читать"
+     }
+    },
+    "required": [
+     "domain",
+     "path"
+    ],
+    "additionalProperties": false
+   },
+   "annotations": {
+    "readOnlyHint": true
+   }
+  },
+  {
+   "name": "recent",
+   "description": "IAD: список КЗ за последние N недель без запроса (название, неделя, дата поста, решение команды, категория, путь). Для вопросов «что нового / за неделю».",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "weeks": {
+      "type": "integer",
+      "description": "Сколько последних недель, от самой свежей в базе (по умолчанию 1)"
+     },
+     "category": {
+      "type": "string",
+      "description": "Ограничить категорией"
+     },
+     "decision": {
+      "type": "string",
+      "description": "Решение команды: изучить, не принято, отсеяно, …"
+     },
+     "limit": {
+      "type": "integer",
+      "description": "Сколько КЗ показать, 1–100 (по умолчанию 50)"
+     }
+    },
+    "required": [],
+    "additionalProperties": false
+   },
+   "annotations": {
+    "readOnlyHint": true
+   }
+  },
+  {
+   "name": "tree",
+   "description": "Категории домена с числом КЗ.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "domain": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "domain"
+    ],
+    "additionalProperties": false
+   },
+   "annotations": {
+    "readOnlyHint": true
+   }
+  },
+  {
+   "name": "save_card",
+   "description": "Создать КЗ в личном домене (или обновить при overwrite=true; шапка файла сохраняется). Имя файла строится из названия.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "category": {
+      "type": "string",
+      "description": "Категория из tree"
+     },
+     "title": {
+      "type": "string",
+      "description": "Название: суть в 3–8 словах"
+     },
+     "text": {
+      "type": "string",
+      "description": "Текст знания в Markdown, без шапки"
+     },
+     "overwrite": {
+      "type": "boolean",
+      "description": "Заменить существующую КЗ с таким названием"
+     },
+     "create_category": {
+      "type": "boolean",
+      "description": "Создать категорию, если её нет"
+     }
+    },
+    "required": [
+     "category",
+     "title",
+     "text"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "edit_card",
+   "description": "Точная замена фрагмента в КЗ личного домена. old_text должен встречаться ровно один раз.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "path": {
+      "type": "string",
+      "description": "Путь вида «категория/название.md»"
+     },
+     "old_text": {
+      "type": "string"
+     },
+     "new_text": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "path",
+     "old_text",
+     "new_text"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "move_card",
+   "description": "Перенести КЗ личного домена в другую категорию и/или переименовать.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "path": {
+      "type": "string"
+     },
+     "category": {
+      "type": "string",
+      "description": "Новая категория"
+     },
+     "title": {
+      "type": "string",
+      "description": "Новое название"
+     },
+     "create_category": {
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "path"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "withdraw_card",
+   "description": "Вывести КЗ из обращения: удалить файл из личного домена. До публикации файл можно вернуть из git.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "path": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "path"
+    ],
+    "additionalProperties": false
+   },
+   "annotations": {
+    "destructiveHint": true
+   }
+  },
+  {
+   "name": "import_mail",
+   "description": "Письма Outlook (.msg) из папки «Входящие письма» личного домена → КЗ в категории «Письма» (текст собирает код): очистка цитат, подписей и дисклеймеров, дубли по Message-ID пропускаются, обработанные .msg уходят в «Входящие письма/обработано». Возвращает отчёт. dry_run=true только показывает, что будет создано.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "keep_history": {
+      "type": "boolean",
+      "description": "Сохранить цитату прошлой переписки разделом «История переписки»"
+     },
+     "dry_run": {
+      "type": "boolean",
+      "description": "Ничего не менять, только показать план"
+     }
+    },
+    "required": [],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "changes",
+   "description": "Что изменилось в личном домене с последней опубликованной версии (в терминах МУЗ), ошибки и предупреждения проверки и команда publish для человека.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "required": [],
+    "additionalProperties": false
+   },
+   "annotations": {
+    "readOnlyHint": true
+   }
+  }
+ ]
+}

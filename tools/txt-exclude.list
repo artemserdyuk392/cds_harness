@@ -1,0 +1,4 @@
+# Что не попадает в ветку txt (в контуре не нужно). Строка с / на конце – папка целиком, иначе файл.
+tools/
+SOURCES.md
+plugin/dsh-lbz-sources/README.md

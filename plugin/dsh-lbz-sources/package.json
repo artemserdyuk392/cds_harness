@@ -1,0 +1,32 @@
+{
+  "name": "dsh-lbz-sources",
+  "version": "0.2.0",
+  "description": "Плагин dsh: команда «/источники» (выбор источников поиска ЛБЗ: lbz, iad, domains) через lbz.py scope, без модели",
+  "private": true,
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": {
+      "default": "./lib/index.js"
+    },
+    "./client": {
+      "default": "./lib/client.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "dsh": {
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-commands"
+      ]
+    },
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "files": [
+    "lib",
+    "cordis.patch.yml"
+  ]
+}
