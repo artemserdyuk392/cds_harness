@@ -2,3 +2,4 @@
 tools/
 SOURCES.md
 plugin/dsh-lbz-sources/README.md
+RELEASING.md
