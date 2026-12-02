@@ -18,7 +18,7 @@ import traceback
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.dont_write_bytecode = True
 
-from lbz import __version__, ops, scope as scopes  # noqa: E402
+from lbz import __version__, llm, ops, scope as scopes  # noqa: E402
 from lbz.domain import Domains, LbzError, rel_posix  # noqa: E402
 from lbz.fragments import TOP_HITS as FRAG_TOP    # noqa: E402
 
@@ -117,7 +117,9 @@ TOOLS = [
     {"name": "withdraw_card", "description": "Вывести КЗ из обращения: удалить файл из личного домена. До публикации файл можно вернуть из git.",
      "inputSchema": _obj({"path": _S}, ["path"]), "annotations": {"destructiveHint": True}},
     {"name": "import_mail",
-     "description": "Письма Outlook (.msg) → КЗ в категории «Письма» (текст собирает код): очистка цитат, подписей и дисклеймеров, дубли по "
+     "description": "Письма Outlook (.msg) → КЗ в категории «Письма» (текст собирает код): подписи и дисклеймеры убираются, цитата прошлой переписки остаётся "
+                    "разделом «История переписки» (по умолчанию; keep_history=false срезает её), в пересланном письме остаётся весь текст оригинала; "
+                    "мусор рассылок (кнопки, соцсети, отписка) убирает модель, только удалением целых блоков (clean=false отключает), дубли по "
                     "Message-ID пропускаются. Источники: письма, приложенные к сообщению чата (files = пути из «saved at …»), и/или папка "
                     "«Входящие письма» личного домена. «Сделай КЗ из этого письма» при приложенном .msg – это import_mail, не save_card. "
                     "Вложения чата не удаляются и не переносятся. Возвращает отчёт, у каждого письма указан источник текста (HTML, HTML из RTF, RTF, plain). "
@@ -127,7 +129,8 @@ TOOLS = [
                                     "description": "Письма для импорта: полный путь вложения чата (из «saved at …» в сообщении пользователя) или имя "
                                                    "файла из «Входящие письма». Любые другие пути запрещены. Не задан – читается папка «Входящие письма»"},
                           "include_inbox": {"type": "boolean", "description": "Читать ещё и папку «Входящие письма» (по умолчанию да, только если files не заданы)"},
-                          "keep_history": {"type": "boolean", "description": "Сохранить цитату прошлой переписки разделом «История переписки»"},
+                          "keep_history": {"type": "boolean", "description": "Оставлять цитату прошлой переписки разделом «История переписки» (по умолчанию да; false – срезать)"},
+                          "clean": {"type": "boolean", "description": "Убирать мусор рассылок (кнопки, соцсети, отписка, служебные строки) моделью, только удалением целых блоков (по умолчанию да, если сервер запущен с --llm-url; false – не очищать)"},
                           "reimport": {"type": "boolean", "description": "Пересобрать КЗ писем, уже импортированных раньше (замена содержимого, имена сохраняются)"},
                           "dry_run": {"type": "boolean", "description": "Ничего не менять, только показать план"}})},
     {"name": "changes",
@@ -162,8 +165,9 @@ def log(*a) -> None:
 
 class Server:
     def __init__(self, domains_dir: str, personal: str, trace_file: str = "", iad: str = "knowledge_base_iad",
-                 scope_file: str = "", tz: str = "", attachments_dir: str = "", msg_encoding: str = ""):
+                 scope_file: str = "", tz: str = "", attachments_dir: str = "", msg_encoding: str = "", llm=None):
         self.args = (domains_dir, personal, iad)
+        self.llm = llm
         self.tz = tz
         self.attachments_dir = attachments_dir or ops.default_attachments_dir()
         self.msg_encoding = msg_encoding
@@ -281,9 +285,11 @@ class Server:
         if files is not None and not isinstance(files, (list, str)):
             raise LbzError("files должен быть списком путей строками → например [\"/путь/из/saved at/письмо.msg\"].")
         inbox = a.get("include_inbox")
-        return ops.import_mail(self.doms(), bool(a.get("keep_history", False)), bool(a.get("dry_run", False)), scope=self.scope(),
+        clean = a.get("clean")
+        return ops.import_mail(self.doms(), bool(a.get("keep_history", True)), bool(a.get("dry_run", False)), scope=self.scope(),
                                tz=self.tz, files=files, include_inbox=None if inbox is None else bool(inbox),
-                               attachments_dir=self.attachments_dir, encoding=self.msg_encoding, reimport=bool(a.get("reimport", False)))
+                               attachments_dir=self.attachments_dir, encoding=self.msg_encoding, reimport=bool(a.get("reimport", False)),
+                               llm=self.llm, clean=None if clean is None else bool(clean))
 
     def t_changes(self, a) -> str:
         return ops.render_changes(ops.changes_report(self.doms(), self.scope()))
@@ -405,9 +411,10 @@ def main(argv=None) -> int:
     p.add_argument("--attachments-dir", default="", help="папка вложений чата dsh (по умолчанию $DSH_HOME/attachments): оттуда import_mail читает приложенные .msg")
     p.add_argument("--msg-encoding", default="cp1251", help="кодировка однобайтных писем .msg (по умолчанию cp1251; auto – по кодовой странице письма); письма в Юникоде не затрагиваются")
     p.add_argument("--trace-file", default="", help="дописывать сюда версию протокола и неизвестные методы")
+    llm.add_arguments(p, budget_default=180.0)
     a = p.parse_args(argv)
     try:
-        server = Server(a.domains, a.personal, a.trace_file, a.iad, a.scope_file, a.tz, a.attachments_dir, a.msg_encoding)
+        server = Server(a.domains, a.personal, a.trace_file, a.iad, a.scope_file, a.tz, a.attachments_dir, a.msg_encoding, llm.config_from_args(a))
     except LbzError as e:
         print("Ошибка: %s" % e, file=sys.stderr)
         return 2

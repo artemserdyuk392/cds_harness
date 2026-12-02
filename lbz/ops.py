@@ -574,22 +574,42 @@ def domain_hints(doms: Domains, limit: int = 30) -> list:
     return out
 
 
-def import_mail(doms: Domains, keep_history: bool = False, dry_run: bool = False, scope=None, reader=None, tz: str = "",
-                files=None, include_inbox=None, attachments_dir: str = "", encoding: str = "", reimport: bool = False, force: bool = False) -> str:
+def make_cleaner(llm):
+    """mailclean.Cleaner по настройке (словарь из llm.config_from_args, либо готовый Cleaner) или None."""
+    from . import llm as llm_mod, mailclean
+    if not llm:
+        return None
+    if isinstance(llm, mailclean.Cleaner):
+        return llm
+    client = llm.get("client") or llm_mod.LlmClient(llm["url"], llm["model"], llm.get("timeout", llm_mod.DEFAULT_TIMEOUT))
+    return mailclean.Cleaner(client, llm.get("max_block", mailclean.MAX_BLOCK), llm.get("max_share", mailclean.MAX_SHARE), llm.get("budget", 0))
+
+
+def import_mail(doms: Domains, keep_history: bool = True, dry_run: bool = False, scope=None, reader=None, tz: str = "",
+                files=None, include_inbox=None, attachments_dir: str = "", encoding: str = "", reimport: bool = False, force: bool = False,
+                llm=None, clean=None, show_removed: bool = False) -> str:
     """Импорт писем .msg в КЗ категории «Письма». Источники: «Входящие письма» личного домена и/или files (вложения чата dsh или имена
-    из «Входящие письма»). Возвращает текст отчёта. От git не зависит."""
+    из «Входящие письма»). Возвращает текст отчёта. От git не зависит.
+    keep_history (по умолчанию да): цитата прошлой переписки остаётся разделом КЗ. llm – настройка модели для очистки мусора рассылок (None – очистки нет);
+    clean: None – очищать, если модель задана; False – не очищать; True без модели – письма без очистки и пометка в отчёте."""
     from . import mail
     need_lbz(doms, scope)
     if isinstance(files, str):
         files = [files]
     domain = doms.personal_domain()
+    cleaner = make_cleaner(llm) if clean is not False else None
+    missing = bool(clean) and cleaner is None
     if reimport:
         rep = mail.reimport_cards(domain, dry_run, force, reader=reader, tz=tz or mail.DEFAULT_TZ, files=files, attachments_dir=attachments_dir or "",
-                                  encoding=encoding or mail.DEFAULT_ENCODING)
+                                  encoding=encoding or mail.DEFAULT_ENCODING, keep_history=keep_history, cleaner=cleaner, show_removed=show_removed)
+        if missing:
+            rep["notes"].append("очистка не выполнена: модель не настроена (запустите с --llm-url и --llm-model)")
         return mail.render_reimport(rep)
     report = mail.import_inbox(domain, keep_history, dry_run, reader=reader, tz=tz or mail.DEFAULT_TZ, files=files,
                                include_inbox=include_inbox, attachments_dir=attachments_dir or "",
-                               encoding=encoding or mail.DEFAULT_ENCODING)
+                               encoding=encoding or mail.DEFAULT_ENCODING, cleaner=cleaner, show_removed=show_removed)
+    if missing:
+        report["notes"].append("очистка не выполнена: модель не настроена (запустите с --llm-url и --llm-model)")
     for c in report["created"]:
         c["open"] = open_path(doms, domain.name, c["path"])
     return mail.render_report(report)

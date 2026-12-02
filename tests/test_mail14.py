@@ -289,11 +289,11 @@ class RealStructureTests(TmpCase):
 
     def test_reply_quote_in_html_is_cut_and_kept_with_history(self):
         m = self.read("reply.msg", fx.REPLY, "Согласовано, спасибо.", subject="RE: Отчёт")
-        text, _ = mail.build_card(m, "r.msg")
+        text, _ = mail.build_card(m, "r.msg", keep_history=False)
         body = text.split("\n---\n\n", 1)[1]
         self.assertIn(fx.REPLY_NEW, body)
         self.assertNotIn(fx.REPLY_OLD, body)
-        kept, _ = mail.build_card(m, "r.msg", keep_history=True)
+        kept, _ = mail.build_card(m, "r.msg")
         self.assertIn("## История переписки", kept)
         self.assertIn(fx.REPLY_OLD, kept)
 

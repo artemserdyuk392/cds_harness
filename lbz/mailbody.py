@@ -897,6 +897,7 @@ class Body:
     notes: list = field(default_factory=list)
     visible: int = 0
     lens: dict = field(default_factory=dict)   # plain (с адресами ссылок), plain_clean (без них), html (видимый текст), символов без пробелов
+    clean: object = None                       # итог очистки LLM (mailclean.CleanResult) или None
 
     @property
     def label(self) -> str:
