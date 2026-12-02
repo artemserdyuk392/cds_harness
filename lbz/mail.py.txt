@@ -18,7 +18,7 @@ import re
 import shutil
 from pathlib import Path
 
-from . import __version__, mailatt, mailbody
+from . import __version__, mailatt, mailbody, mailclean
 from .domain import INBOX_DIR, Domain, LbzError, nfc, split_front, title_to_filename
 
 CATEGORY = "Письма"
@@ -487,8 +487,29 @@ def body_hash(body: str) -> str:
     return hashlib.sha1((body or "").replace("\r\n", "\n").strip().encode("utf-8")).hexdigest()
 
 
-def build_card_ex(mail: dict, source_name: str, keep_history: bool = False):
-    """(текст КЗ без названия, примечания, Body). Шапка в простом формате «ключ: значение», затем строка для поиска, затем текст."""
+_FWD_RE = re.compile(r"(?i)^\s*(?:(?:re|отв|ответ)\s*(?:\[\d+\])?\s*:\s*)*(?:fw|fwd|пересл|переслано)\s*(?:\[\d+\])?\s*:")
+
+
+def is_forward(subject: str, text: str) -> bool:
+    """Пересланное письмо: тема FW:, Fwd:, Пересл: (после возможных RE:) или блок «От: … Отправлено: …» в самом начале текста. Содержимое под таким блоком – основной
+    текст письма (ради него и пересылают), а не «История переписки»."""
+    if _FWD_RE.match(subject or ""):
+        return True
+    lines = (text or "").split("\n")
+    first = next((i for i, l in enumerate(lines) if l.strip()), None)
+    return first is not None and _header_block_at(lines, first)
+
+
+def _clean_summary(res) -> dict:
+    return {"status": res.status, "reason": res.reason, "removed": len(res.removed), "chars": res.removed_chars, "model": res.model,
+            "rejected": len(res.rejected), "requested_chars": res.requested_chars, "total_chars": res.total_chars, "calls": res.calls,
+            "line": res.header(), "blocks": [(b.text.strip(), why) for b, why in res.removed]}
+
+
+def build_card_ex(mail: dict, source_name: str, keep_history: bool = True, cleaner=None):
+    """(текст КЗ без названия, примечания, Body). Шапка в простом формате «ключ: значение», затем строка для поиска, затем текст.
+    keep_history (по умолчанию да): цитата прошлой переписки остаётся разделом «История переписки»; False – срезается. Пересланное письмо цитатой не считается:
+    его текст остаётся в основном теле. cleaner – mailclean.Cleaner: после сборки убирает мусор рассылок (только удаление блоков); в Body.clean – итог."""
     notes = []
     mail = dict(mail)
     mail["from"] = clean_person(mail.get("from"))
@@ -499,16 +520,17 @@ def build_card_ex(mail: dict, source_name: str, keep_history: bool = False):
     notes += chosen.notes
     history = ""
     if text:
-        text, history = split_quote(text)
+        if is_forward(mail.get("subject"), text):
+            notes.append("пересланное письмо: текст оригинала оставлен в основном тексте")
+        else:
+            text, history = split_quote(text)
         text = strip_signature(strip_disclaimers(text))
     if not text:
         notes.append("в письме нет текста")
     elif origin != "plain":
         notes.append("текст взят из %s" % chosen.label)
     if history and not keep_history:
-        notes.append("цитата прошлой переписки срезана (%d строк)" % len(history.split("\n")))
-        if re.match(r"(?i)^\s*(fw|fwd|пересл)", mail.get("subject") or ""):
-            notes.append("пересланное письмо: текст оригинала не сохранён (нужен – импортируйте с keep_history)")
+        notes.append("цитата прошлой переписки срезана (%d строк); по умолчанию она сохраняется" % len(history.split("\n")))
     d = mail.get("date")
     first = ["Письмо от %s" % (mail.get("from") or "неизвестно")]
     if mail.get("to"):
@@ -522,9 +544,15 @@ def build_card_ex(mail: dict, source_name: str, keep_history: bool = False):
     info = [" · ".join(first), "Тема: " + clean_subject(mail.get("subject") or "")]
     if mail.get("attachments"):
         info.append("Вложения (без содержимого): " + "; ".join(mail["attachments"]))
-    body = "\n".join(info) + ("\n\n" + text if text else "")
+    content = text
     if keep_history and history:
-        body += "\n\n## История переписки\n\n" + history
+        content = (content + "\n\n" if content else "") + "## История переписки\n\n" + history
+    cleaned = None
+    if cleaner is not None and content.strip():
+        cleaned = cleaner.clean(content)
+        content = cleaned.text
+    chosen.clean = cleaned
+    body = "\n".join(info) + ("\n\n" + content if content else "")
     head = ["тип: письмо", "message_id: " + _scalar(mail_id(mail))]
     if mail.get("in_reply_to"):
         head.append("in_reply_to: " + _scalar(mail["in_reply_to"]))
@@ -539,13 +567,15 @@ def build_card_ex(mail: dict, source_name: str, keep_history: bool = False):
         head.append("вложения: " + _scalar("; ".join(mail["attachments"])))
     head.append("исходный файл: " + _scalar(source_name))
     head.append("источник текста: " + _scalar(chosen.label.lower()))
+    if cleaned is not None:
+        head.append("очистка: " + _scalar(cleaned.header()))
     head.append("импорт: " + _scalar("%s sha1:%s" % (__version__, body_hash(body))))
     return "---\n" + "\n".join(head) + "\n---\n\n" + body + "\n", notes, chosen
 
 
-def build_card(mail: dict, source_name: str, keep_history: bool = False):
+def build_card(mail: dict, source_name: str, keep_history: bool = True, cleaner=None):
     """(текст КЗ без названия, примечания)."""
-    text, notes, _ = build_card_ex(mail, source_name, keep_history)
+    text, notes, _ = build_card_ex(mail, source_name, keep_history, cleaner)
     return text, notes
 
 
@@ -680,17 +710,21 @@ def resolve_sources(domain: Domain, files, attachments_dir: str = "") -> list:
     return out
 
 
-def import_inbox(domain: Domain, keep_history: bool = False, dry_run: bool = False, reader=None, today: dt.date = None,
+def import_inbox(domain: Domain, keep_history: bool = True, dry_run: bool = False, reader=None, today: dt.date = None,
                  tz: str = DEFAULT_TZ, files=None, include_inbox=None, attachments_dir: str = "",
-                 encoding: str = DEFAULT_ENCODING) -> dict:
+                 encoding: str = DEFAULT_ENCODING, cleaner=None, show_removed: bool = False) -> dict:
     """Письма → КЗ в «Письма». Источники: «Входящие письма» личного домена и/или указанные файлы (files): вложения чата dsh или имена
     из «Входящие письма». include_inbox: None – читать папку, только если files не заданы. Файлы вложений чата не перемещаются и не
     удаляются; обработанные файлы из «Входящие письма» уходят в «обработано». Отчёт – словарь; render_report делает из него текст.
     Время писем и дата в названии КЗ – в поясе tz (по умолчанию Europe/Moscow), а не в поясе процесса: у MCP-сервера он обычно UTC.
-    encoding – кодировка однобайтных писем (по умолчанию cp1251; auto – верить кодовой странице письма)."""
+    encoding – кодировка однобайтных писем (по умолчанию cp1251; auto – верить кодовой странице письма).
+    keep_history (по умолчанию да) – цитата прошлой переписки остаётся разделом КЗ. cleaner – mailclean.Cleaner (очистка мусора рассылок моделью) или None.
+    show_removed – класть в отчёт удаляемые блоки (для пробного запуска; в КЗ они не попадают)."""
     domain._need_write()
     default_reader = reader is None
     reader = reader or (lambda p: read_msg(p, encoding))
+    if cleaner is not None:
+        cleaner.start()
     today = today or dt.date.today()
     zone, zone_note = resolve_tz(tz)
     inbox = domain.root / INBOX_DIR
@@ -698,7 +732,8 @@ def import_inbox(domain: Domain, keep_history: bool = False, dry_run: bool = Fal
     use_inbox = (not explicit) if include_inbox is None else bool(include_inbox)
     report = {"domain": domain.name, "dry_run": bool(dry_run), "inbox": str(inbox), "inbox_created": False, "gitignore": False,
               "created": [], "duplicates": [], "failed": [], "not_msg": [], "notes": [], "tz": str(tz or DEFAULT_TZ),
-              "encoding": encoding or "auto", "sources": {"inbox": use_inbox, "files": len(explicit)}}
+              "encoding": encoding or "auto", "sources": {"inbox": use_inbox, "files": len(explicit)}, "show_removed": bool(show_removed),
+              "clean": cleaner.client.model if cleaner is not None else ""}
     if zone_note:
         report["notes"].append(zone_note)
     report["gitignore"] = ensure_gitignore(domain, dry_run)
@@ -750,7 +785,7 @@ def import_inbox(domain: Domain, keep_history: bool = False, dry_run: bool = Fal
                 _move_processed(p, done_dir)
             continue
         try:
-            text, notes, chosen = build_card_ex(mail, p.name, keep_history)
+            text, notes, chosen = build_card_ex(mail, p.name, keep_history, cleaner)
             fallback = dt.date.fromtimestamp(p.stat().st_mtime) if not isinstance(mail.get("date"), dt.datetime) else today
             if not isinstance(mail.get("date"), dt.datetime):
                 notes.append("дата письма не найдена, в названии дата файла")
@@ -769,7 +804,8 @@ def import_inbox(domain: Domain, keep_history: bool = False, dry_run: bool = Fal
         except LbzError as e:
             report["failed"].append({"file": p.name, "reason": str(e)})
             continue
-        report["created"].append({"file": p.name, "title": title, "path": path, "from": label, "source": chosen.label, "lens": chosen.lens})
+        report["created"].append({"file": p.name, "title": title, "path": path, "from": label, "source": chosen.label, "lens": chosen.lens,
+                                  "clean": _clean_summary(chosen.clean) if chosen.clean is not None else None})
         for n in notes:
             report["notes"].append("%s: %s" % (p.name, n))
     return report
@@ -790,14 +826,18 @@ def _front_value(front, key: str) -> str:
 
 
 def reimport_cards(domain: Domain, dry_run: bool = False, force: bool = False, reader=None, tz: str = DEFAULT_TZ, files=None,
-                   attachments_dir: str = "", encoding: str = DEFAULT_ENCODING) -> dict:
+                   attachments_dir: str = "", encoding: str = DEFAULT_ENCODING, keep_history: bool = True, cleaner=None,
+                   show_removed: bool = False) -> dict:
     """Пересобрать КЗ писем, уже лежащих в «Письма»: письма берутся из «Входящие письма/обработано» (и из files – вложения чата), КЗ
     ищется по message_id или отпечатку (в том числе «sha1:…» версии 1.2.0), файл КЗ заменяется целиком, имя сохраняется.
     КЗ версии 1.4+, которую правили руками (отпечаток текста в шапке не совпал), пропускается без force; у КЗ версий до 1.4 отпечатка нет, их заменяем.
+    keep_history (по умолчанию да) и cleaner действуют так же, как при импорте: КЗ пересобирается заново, с историей переписки и очисткой (если модель задана).
     Сами .msg не двигаются и не удаляются. Отчёт – словарь; render_reimport делает из него текст."""
     domain._need_write()
     default_reader = reader is None
     reader = reader or (lambda p: read_msg(p, encoding))
+    if cleaner is not None:
+        cleaner.start()
     zone, zone_note = resolve_tz(tz)
     explicit = resolve_sources(domain, files, attachments_dir)
     done = domain.root / INBOX_DIR / DONE_DIR
@@ -812,7 +852,8 @@ def reimport_cards(domain: Domain, dry_run: bool = False, force: bool = False, r
             sources.append((p, kind))
             seen_real.add(p.resolve())
     report = {"domain": domain.name, "dry_run": bool(dry_run), "force": bool(force), "done_dir": str(done), "replaced": [], "unchanged": [],
-              "edited": [], "missing": [], "failed": [], "notes": [], "total": len(sources), "encoding": encoding or "auto"}
+              "edited": [], "missing": [], "failed": [], "notes": [], "total": len(sources), "encoding": encoding or "auto",
+              "show_removed": bool(show_removed), "clean": cleaner.client.model if cleaner is not None else ""}
     if zone_note:
         report["notes"].append(zone_note)
     if not sources:
@@ -853,10 +894,9 @@ def reimport_cards(domain: Domain, dry_run: bool = False, force: bool = False, r
         if stored_hash and stored_hash != body_hash(old_body) and not force:
             report["edited"].append({"file": p.name, "path": path, "reason": "текст КЗ правили руками (отпечаток не совпал): пропущена; --force заменит"})
             continue
-        keep_history = "\n## История переписки\n" in old_body
         source_name = _front_value(front, "исходный файл") or p.name
         try:
-            text, notes, chosen = build_card_ex(mail, source_name, keep_history)
+            text, notes, chosen = build_card_ex(mail, source_name, keep_history, cleaner)
         except LbzError as e:
             report["failed"].append({"file": p.name, "reason": str(e)})
             continue
@@ -864,7 +904,8 @@ def reimport_cards(domain: Domain, dry_run: bool = False, force: bool = False, r
         new_body = split_front(text)[1]
         entry = {"file": p.name, "path": path, "was": was, "source": chosen.label, "before": len(old_body.strip()), "after": len(new_body.strip()),
                  "from": "вложение чата" if kind == "chat" else INBOX_DIR + "/" + DONE_DIR if p.parent == done else INBOX_DIR,
-                 "legacy": not stored, "notes": notes, "lens": chosen.lens}
+                 "legacy": not stored, "notes": notes, "lens": chosen.lens,
+                 "clean": _clean_summary(chosen.clean) if chosen.clean is not None else None}
         if text.strip() == old.strip():
             report["unchanged"].append(dict(entry, reason="текст не изменился"))
             continue
@@ -882,12 +923,17 @@ def render_reimport(r: dict) -> str:
     plan = r["dry_run"]
     lines = ["Переимпорт писем, личный домен «%s»%s." % (r["domain"], ": ПРОБНЫЙ ЗАПУСК, ничего не изменено" if plan else "")]
     lines.append("Письма: «%s/%s» и указанные файлы, найдено .msg: %d. Кодировка однобайтных писем: %s" % (INBOX_DIR, DONE_DIR, r["total"], r.get("encoding", DEFAULT_ENCODING)))
+    lines.append("Очистка мусора рассылок: %s" % (("модель " + r["clean"]) if r.get("clean") else "выключена"))
     lines.append("%s КЗ: %d" % ("Будет заменено" if plan else "Заменено", len(r["replaced"])))
     for e in r["replaced"]:
         lines.append("  - %s ← %s: текст %s → %s, %d → %d симв.%s" % (
             e["path"], e["file"], e["was"], e["source"].lower(), e["before"], e["after"], " (КЗ версии до 1.4)" if e["legacy"] else ""))
         if lens_text(e.get("lens")):
             lines.append("      длины: " + lens_text(e["lens"]))
+        if e.get("clean"):
+            lines.append("      " + clean_line(e["clean"]))
+            if r.get("show_removed"):
+                lines += removed_lines(e["clean"], "        ")
         lines += ["      примечание: " + n for n in e["notes"]]
     lines.append("Без изменений: %d" % len(r["unchanged"]))
     lines += ["  - %s: %s" % (e["path"], e["reason"]) for e in r["unchanged"]]
@@ -904,6 +950,19 @@ def render_reimport(r: dict) -> str:
     if plan and (r["replaced"] or r["edited"]):
         lines.append("Выполнить: тот же вызов без dry_run.")
     return "\n".join(lines)
+
+
+def removed_lines(clean, indent: str) -> list:
+    """Удаляемые блоки для --show-removed: только в отчёт (терминал), в КЗ они не попадают."""
+    out = []
+    for text, why in (clean or {}).get("blocks") or []:
+        shown = text if len(text) <= mailclean.SHOW_CHARS else text[:mailclean.SHOW_CHARS] + "…"
+        out.append("%s– %s%s" % (indent, shown.replace("\n", " "), " [%s]" % why if why else ""))
+    return out
+
+
+def clean_line(clean) -> str:
+    return ("очистка: " + clean["line"]) if clean else ""
 
 
 def lens_text(lens) -> str:
@@ -929,10 +988,15 @@ def render_report(r: dict) -> str:
                                              if r["inbox_created"] else ""))
     if r["gitignore"]:
         lines.append(".gitignore: %s «%s/» (письма с вложениями не попадут в публикацию)" % ("будет добавлено" if plan else "добавлено", INBOX_DIR))
+    lines.append("Очистка мусора рассылок: %s" % (("модель " + r["clean"]) if r.get("clean") else "выключена"))
     lines.append("%s КЗ: %d" % ("Будет создано" if plan else "Создано", len(r["created"])))
-    lines += ["  - %s ← %s (%s%s)" % (c["path"], c["file"], c.get("from", INBOX_DIR),
-                                    "; текст: " + c["source"] + (", " + lens_text(c.get("lens")) if lens_text(c.get("lens")) else "") if c.get("source") else "")
-                  for c in r["created"]]
+    for c in r["created"]:
+        lines.append("  - %s ← %s (%s%s)" % (c["path"], c["file"], c.get("from", INBOX_DIR),
+                                           "; текст: " + c["source"] + (", " + lens_text(c.get("lens")) if lens_text(c.get("lens")) else "") if c.get("source") else ""))
+        if c.get("clean"):
+            lines.append("      " + clean_line(c["clean"]))
+            if r.get("show_removed"):
+                lines += removed_lines(c["clean"], "        ")
     lines.append("Дубли (КЗ с таким Message-ID уже есть), пропущено: %d" % len(r["duplicates"]))
     lines += ["  - %s ← уже есть %s" % (d["file"], d["of"]) for d in r["duplicates"]]
     lines.append("Не разобрались: %d" % len(r["failed"]))

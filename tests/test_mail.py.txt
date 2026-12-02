@@ -141,7 +141,7 @@ class SubjectAndNameTests(unittest.TestCase):
 class BuildCardTests(unittest.TestCase):
     def test_header_search_line_body_and_cleaning(self):
         text, notes = mail.build_card(M(subject="RE: Отчёт: итоги", plain=RU_REPLY, cc=["Сидоров С."], attachments=["отчёт.xlsx"],
-                                         in_reply_to="<prev@example.org>"), "Письмо 1.msg")
+                                         in_reply_to="<prev@example.org>"), "Письмо 1.msg", keep_history=False)
         front, body = text.split("\n---\n\n", 1)
         lines = front.split("\n")
         self.assertEqual(lines[0], "---")
@@ -164,11 +164,15 @@ class BuildCardTests(unittest.TestCase):
         from lbz.domain import split_front
         self.assertEqual(split_front(text)[0][0], "тип: письмо")        # шапку модуль разбирает без yaml
 
-    def test_keep_history_adds_a_section(self):
-        text, _ = mail.build_card(M(plain=RU_REPLY), "x.msg", keep_history=True)
+    def test_history_is_kept_by_default_and_cut_on_request(self):
+        text, notes = mail.build_card(M(plain=RU_REPLY), "x.msg")
         self.assertIn("\n## История переписки\n\nОт: Петров Пётр", text)
         self.assertIn("Прошу согласовать отчёт за ноябрь.", text.split("## История переписки")[1])
-        self.assertNotIn("## История переписки", mail.build_card(M(plain=RU_REPLY), "x.msg")[0])
+        self.assertFalse(any("срезана" in n for n in notes))
+        cut, notes = mail.build_card(M(plain=RU_REPLY), "x.msg", keep_history=False)
+        self.assertNotIn("## История переписки", cut)
+        self.assertNotIn("Прошу согласовать", cut)
+        self.assertTrue(any("цитата прошлой переписки срезана" in n for n in notes))
 
     def test_html_only_rtf_only_and_empty(self):
         text, notes = mail.build_card(M(plain="", html="<p>Привет, <b>мир</b></p><ul><li>раз</li></ul>"), "h.msg")
@@ -582,7 +586,8 @@ class RealMsgTests(Inbox):
         self.assertIn("не открывается", r["failed"][0]["reason"])
         texts = {c["file"]: (self.me / c["path"]).read_text(encoding="utf-8") for c in r["created"]}
         self.assertIn("Коллеги, согласовано.", texts["ответ.msg"])
-        self.assertNotIn("Прошу согласовать", texts["ответ.msg"])
+        self.assertIn("## История переписки", texts["ответ.msg"])                # по умолчанию история остаётся разделом
+        self.assertIn("Прошу согласовать", texts["ответ.msg"].split("## История переписки")[1])
         self.assertNotIn("Отдел анализа", texts["ответ.msg"])
         self.assertIn("таблицу (https://example.org/t)", texts["html.msg"])
         self.assertIn("- раз", texts["html.msg"])

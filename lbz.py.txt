@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""lbz: личная база знаний для человека. domains, search, read, recent, tree, changes, scope, mail-import, clone, pull, publish.
+"""lbz: личная база знаний для человека. domains, search, read, recent, tree, changes, scope, mail-import, llm-check, clone, pull, publish.
 
 Агент работает через MCP-сервер (lbz_mcp.py). Здесь те же операции для человека и отладки, плюс publish,
 который запускает только человек. Только стандартная библиотека Python 3.9+ и git; publish дополнительно
@@ -16,7 +16,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.dont_write_bytecode = True
 
-from lbz import ops, scope as scopes     # noqa: E402
+from lbz import llm, ops, scope as scopes     # noqa: E402
 from lbz.domain import Domains, LbzError  # noqa: E402
 
 
@@ -122,10 +122,18 @@ def cmd_publish(doms: Domains, a) -> int:
 
 
 def cmd_mail_import(doms: Domains, a) -> int:
-    print(ops.import_mail(doms, a.keep_history, a.dry_run, scope=_scope(a), tz=a.tz, files=a.files or None,
+    if a.show_removed and not a.dry_run:
+        raise LbzError("--show-removed работает только с --dry-run: удаляемые блоки печатаются в терминал, ничего не записывая.")
+    print(ops.import_mail(doms, not a.no_history, a.dry_run, scope=_scope(a), tz=a.tz, files=a.files or None,
                           include_inbox=True if a.with_inbox else None, attachments_dir=a.attachments_dir or ops.default_attachments_dir(),
-                          encoding=a.msg_encoding, reimport=a.reimport, force=a.force))
+                          encoding=a.msg_encoding, reimport=a.reimport, force=a.force, llm=llm.config_from_args(a),
+                          clean=False if a.no_clean else None, show_removed=a.show_removed))
     return 0
+
+
+def cmd_llm_check(a) -> int:
+    from lbz import llmcheck
+    return llmcheck.run(a)
 
 
 def cmd_clone(doms: Domains, a) -> int:
@@ -196,11 +204,21 @@ def main(argv=None) -> int:
     s.add_argument("--with-inbox", action="store_true", help="вместе с файлами читать и папку «Входящие письма»")
     s.add_argument("--attachments-dir", default="", help="папка вложений чата dsh (по умолчанию $DSH_HOME/attachments)")
     s.add_argument("--msg-encoding", default="cp1251", help="кодировка однобайтных писем (по умолчанию cp1251; auto – по кодовой странице письма)")
-    s.add_argument("--keep-history", action="store_true", help="сохранить цитату прошлой переписки разделом «История переписки»")
+    s.add_argument("--no-history", action="store_true", help="срезать цитату прошлой переписки (по умолчанию она остаётся разделом «История переписки»)")
+    s.add_argument("--keep-history", action="store_true", help=argparse.SUPPRESS)   # с 1.4.2 так и есть по умолчанию; флаг оставлен для старых команд
+    s.add_argument("--no-clean", action="store_true", help="не убирать мусор рассылок моделью, даже если задан --llm-url")
+    s.add_argument("--show-removed", action="store_true", help="с --dry-run: напечатать в терминал блоки, которые удалила бы очистка (в КЗ и файлы они не попадают)")
+    llm.add_arguments(s)
     s.add_argument("--dry-run", action="store_true", help="ничего не менять, только показать план")
     s.add_argument("--reimport", action="store_true", help="пересобрать КЗ писем, уже импортированных раньше (из «Входящие письма/обработано» и указанных файлов): содержимое заменяется, имена КЗ сохраняются")
     s.add_argument("--force", action="store_true", help="только с --reimport: заменять и КЗ, которые правили руками")
     s.set_defaults(fn=cmd_mail_import)
+    s = sub.add_parser("llm-check", help="проверка моделей для очистки писем: синтетическое письмо с мусором и полезными короткими фразами, таблица по моделям")
+    s.add_argument("--llm-url", required=True, help="эндпоинт (…/v1), например http://localhost:28000/v1")
+    s.add_argument("--llm-model", action="append", required=True, help="модель; можно повторить, чтобы сравнить несколько")
+    s.add_argument("--llm-timeout", type=float, default=llm.DEFAULT_TIMEOUT, help="секунд на один ответ модели (по умолчанию %d)" % llm.DEFAULT_TIMEOUT)
+    s.add_argument("--clean-max-block", type=int, default=120, help="предел длины блока (по умолчанию 120)")
+    s.add_argument("--verbose", action="store_true", help="показать, какие блоки поймала и задела каждая модель")
     s = sub.add_parser("mail-inspect", help="обезличенная диагностика писем .msg (структура, кодировки, источник текста; без текста, тем, адресов и имён файлов)")
     s.add_argument("paths", nargs="+", help="файлы .msg или папки с письмами")
     s.add_argument("--msg-encoding", default="cp1251", help="кодировка однобайтных писем (по умолчанию cp1251; auto – по кодовой странице письма)")
@@ -218,6 +236,8 @@ def main(argv=None) -> int:
     try:
         if a.cmd == "scope":
             return cmd_scope(a)
+        if a.cmd == "llm-check":
+            return cmd_llm_check(a)
         if a.cmd == "mail-inspect":
             from lbz import mailinspect
             return mailinspect.run(a.paths, a.msg_encoding)
